@@ -23,7 +23,7 @@ LeetCode Sync 是一个强大的命令行工具（兼 MCP Server），旨在帮�
 确保你已安装 Go (>=1.20)。
 
 ```bash
-git clone https://github.com/Orlandoo24/leetcode-sync.git
+git clone https://github.com/Fandou-Garden/leetcode-sync.git
 cd leetcode-sync
 go build -o leetcode-sync .
 ```
