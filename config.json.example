@@ -1,0 +1,10 @@
+{
+  "site": "leetcode.cn",
+  "cookies": {
+    "LEETCODE_SESSION": "你的 LEETCODE_SESSION 值",
+    "csrftoken": "你的 csrftoken 值",
+    "cf_clearance": "你的 cf_clearance 值（Cloudflare 防护 Cookie，必须填）"
+  },
+  "output_dir": "./leetcode-practice",
+  "delay_ms": 500
+}

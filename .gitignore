@@ -1,0 +1,26 @@
+# Binaries
+leetcode-sync
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Configs
+config.json
+
+# Downloaded files
+leetcode-practice/
+problem-list/
+
+# Go workspace
+go.work
+go.work.sum
+
+# IDE
+.idea/
+.vscode/
+*.swp
+.DS_Store
