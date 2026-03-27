@@ -117,6 +117,13 @@ func (c *Client) Sleep() {
 	time.Sleep(c.delay)
 }
 
+// CodeSnippet 代码片段
+type CodeSnippet struct {
+	Lang     string
+	LangSlug string
+	Code     string
+}
+
 // ProblemDetail 题目详情
 type ProblemDetail struct {
 	QuestionID      string
@@ -125,6 +132,7 @@ type ProblemDetail struct {
 	Difficulty      string
 	TopicTags       []string
 	Content         string // HTML 格式的题目描述（中文）
+	CodeSnippets    []CodeSnippet
 }
 
 // GetProblemDetail 获取题目描述
@@ -138,6 +146,11 @@ query questionData($titleSlug: String!) {
     difficulty
     topicTags { name translatedName }
     translatedContent
+    codeSnippets {
+      lang
+      langSlug
+      code
+    }
   }
 }`
 	var resp struct {
@@ -151,6 +164,11 @@ query questionData($titleSlug: String!) {
 				TranslatedName string `json:"translatedName"`
 			} `json:"topicTags"`
 			TranslatedContent string `json:"translatedContent"`
+			CodeSnippets      []struct {
+				Lang     string `json:"lang"`
+				LangSlug string `json:"langSlug"`
+				Code     string `json:"code"`
+			} `json:"codeSnippets"`
 		} `json:"question"`
 	}
 	if err := c.graphql(query, map[string]any{"titleSlug": titleSlug}, &resp); err != nil {
@@ -168,6 +186,14 @@ query questionData($titleSlug: String!) {
 		}
 		tags = append(tags, name)
 	}
+	snippets := make([]CodeSnippet, 0, len(q.CodeSnippets))
+	for _, s := range q.CodeSnippets {
+		snippets = append(snippets, CodeSnippet{
+			Lang:     s.Lang,
+			LangSlug: s.LangSlug,
+			Code:     s.Code,
+		})
+	}
 	return &ProblemDetail{
 		QuestionID:      q.QuestionId,
 		Title:           q.Title,
@@ -175,6 +201,7 @@ query questionData($titleSlug: String!) {
 		Difficulty:      q.Difficulty,
 		TopicTags:       tags,
 		Content:         q.TranslatedContent,
+		CodeSnippets:    snippets,
 	}, nil
 }
 

@@ -27,8 +27,8 @@ func New(cfg *model.Config, problems []model.Problem) *Syncer {
 	}
 }
 
-// dirName 生成目录名，与 leetcode-practice 现有格式一致
-func dirName(p model.Problem) string {
+// DirName 生成目录名，与 leetcode-practice 现有格式一致
+func DirName(p model.Problem) string {
 	title := p.Title
 	// 处理特殊字符
 	title = strings.ReplaceAll(title, " ", "_")
@@ -95,12 +95,12 @@ func (s *Syncer) syncProblem(p model.Problem, limit int, langFilter string) erro
 		return fmt.Errorf("拉取提交代码失败: %v", err)
 	}
 
-	dir := filepath.Join(s.outputDir, p.Category, dirName(p))
+	dir := filepath.Join(s.outputDir, p.Category, DirName(p))
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
 
-	ext := langToExt(target.Lang)
+	ext := LangToExt(target.Lang)
 	solutionPath := filepath.Join(dir, fmt.Sprintf("solution.%s", ext))
 	if err := s.writeSolution(solutionPath, code, p, *target); err != nil {
 		return err
@@ -108,7 +108,7 @@ func (s *Syncer) syncProblem(p model.Problem, limit int, langFilter string) erro
 
 	// 拉取题目描述
 	s.client.Sleep()
-	if err := s.writeProblemMd(dir, p); err != nil {
+	if err := s.WriteProblemMd(dir, p); err != nil {
 		fmt.Printf("  题目描述拉取失败: %v\n", err)
 	}
 
@@ -116,7 +116,7 @@ func (s *Syncer) syncProblem(p model.Problem, limit int, langFilter string) erro
 	return nil
 }
 
-func (s *Syncer) writeProblemMd(dir string, p model.Problem) error {
+func (s *Syncer) WriteProblemMd(dir string, p model.Problem) error {
 	mdPath := filepath.Join(dir, "problem.md")
 	detail, err := s.client.GetProblemDetail(p.Slug)
 	if err != nil {
@@ -158,7 +158,7 @@ func FetchDesc(cfg interface{ GetClient() *client.Client }, outputDir string, pr
 // FetchDescAll 根据题单批量补全题目描述
 func FetchDescAll(c *client.Client, outputDir string, problems []model.Problem) error {
 	for i, p := range problems {
-		dir := filepath.Join(outputDir, p.Category, dirName(p))
+		dir := filepath.Join(outputDir, p.Category, DirName(p))
 		mdPath := filepath.Join(dir, "problem.md")
 
 		// 目录不存在或已有描述则跳过
@@ -172,7 +172,7 @@ func FetchDescAll(c *client.Client, outputDir string, problems []model.Problem) 
 
 		fmt.Printf("[%d/%d] 拉取描述: %s\n", i+1, len(problems), p.Title)
 		s := &Syncer{client: c, outputDir: outputDir}
-		if err := s.writeProblemMd(dir, p); err != nil {
+		if err := s.WriteProblemMd(dir, p); err != nil {
 			fmt.Printf("  失败: %v\n", err)
 		} else {
 			fmt.Printf("  完成\n")
@@ -194,7 +194,7 @@ func matchLang(actual, filter string) bool {
 	return normalize(actual) == normalize(filter)
 }
 
-func langToExt(lang string) string {
+func LangToExt(lang string) string {
 	m := map[string]string{
 		"go":         "go",
 		"golang":     "go",
@@ -214,7 +214,7 @@ func langToExt(lang string) string {
 	return "txt"
 }
 
-func problemURL(site, slug string) string {
+func ProblemURL(site, slug string) string {
 	if site == "" {
 		site = "leetcode.cn"
 	}
@@ -222,7 +222,7 @@ func problemURL(site, slug string) string {
 }
 
 func (s *Syncer) writeSolution(path string, code string, p model.Problem, sub model.Submission) error {
-	url := problemURL(s.site, p.Slug)
+	url := ProblemURL(s.site, p.Slug)
 	header := fmt.Sprintf("// %s | %s | %s %s\n// %s\n\n", p.Title, sub.StatusDisplay, sub.Runtime, sub.Memory, url)
 	if strings.HasSuffix(path, ".go") {
 		if !strings.Contains(code, "package ") {
@@ -235,10 +235,10 @@ func (s *Syncer) writeSolution(path string, code string, p model.Problem, sub mo
 
 // FixHeaders 为已有 solution.go 的第一行注释补充题目链接
 func FixHeaders(outputDir, site string, problems []model.Problem) error {
-	// 建立 dirName → Problem 的映射
+	// 建立 DirName → Problem 的映射
 	byDir := make(map[string]model.Problem, len(problems))
 	for _, p := range problems {
-		byDir[dirName(p)] = p
+		byDir[DirName(p)] = p
 	}
 
 	return filepath.WalkDir(outputDir, func(path string, d os.DirEntry, err error) error {
@@ -257,7 +257,7 @@ func FixHeaders(outputDir, site string, problems []model.Problem) error {
 			return err
 		}
 		content := string(data)
-		url := problemURL(site, p.Slug)
+		url := ProblemURL(site, p.Slug)
 
 		// 已有链接则跳过
 		if strings.Contains(content, url) {

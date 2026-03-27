@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"leetcode-sync/client"
@@ -27,12 +29,15 @@ func main() {
 
 	if len(os.Args) < 2 {
 		fmt.Println("用法: leetcode-sync <命令> [选项]")
+		fmt.Println("  list       列出题单中的所有题目")
+		fmt.Println("  pick       在本地初始化某道题（按 ID 或 Slug）")
+		fmt.Println("  open       在浏览器中打开某道题（或当前目录的题）")
 		fmt.Println("  ping       验证 Cookie 是否有效")
 		fmt.Println("  sync       执行题单同步")
 		fmt.Println("  fix        修复已拉取文件的编译问题（注入类型定义）")
 		fmt.Println("  fix-header 为已拉取的 solution.go 补充题目链接")
 		fmt.Println("  fetch-desc 为已拉取的题目补全题目描述 problem.md")
-		fmt.Println("  submit     提交指定题目的解法")
+		fmt.Println("  submit     提交指定题目的解法（在题目目录下可免参）")
 		fmt.Println("  mcp        以 MCP Server 模式运行（供 Cursor 调用）")
 		fmt.Println("\n选项 (sync):")
 		syncCmd.PrintDefaults()
@@ -40,6 +45,31 @@ func main() {
 	}
 
 	switch os.Args[1] {
+	case "list":
+		listCmd := flag.NewFlagSet("list", flag.ExitOnError)
+		listProblems := listCmd.String("problems", "problems.json", "题单文件路径")
+		_ = listCmd.Parse(os.Args[2:])
+		runList(*listProblems)
+	case "pick":
+		pickCmd := flag.NewFlagSet("pick", flag.ExitOnError)
+		pickConfig := pickCmd.String("config", "config.json", "配置文件路径")
+		pickProblems := pickCmd.String("problems", "problems.json", "题单文件路径")
+		pickLang := pickCmd.String("lang", "golang", "目标语言（默认 golang）")
+		_ = pickCmd.Parse(os.Args[2:])
+		if pickCmd.NArg() == 0 {
+			log.Fatal("请提供题目 ID 或 Slug，例如: leetcode-sync pick 1 或 leetcode-sync pick two-sum")
+		}
+		runPick(*pickConfig, *pickProblems, pickCmd.Arg(0), *pickLang)
+	case "open":
+		openCmd := flag.NewFlagSet("open", flag.ExitOnError)
+		openConfig := openCmd.String("config", "config.json", "配置文件路径")
+		openProblems := openCmd.String("problems", "problems.json", "题单文件路径")
+		_ = openCmd.Parse(os.Args[2:])
+		target := ""
+		if openCmd.NArg() > 0 {
+			target = openCmd.Arg(0)
+		}
+		runOpen(*openConfig, *openProblems, target)
 	case "ping":
 		pingCmd := flag.NewFlagSet("ping", flag.ExitOnError)
 		pingConfig := pingCmd.String("config", "config.json", "配置文件路径")
@@ -93,18 +123,195 @@ func main() {
 		submitConfig := submitCmd.String("config", "config.json", "配置文件路径")
 		submitSlug := submitCmd.String("slug", "", "题目 slug，如 two-sum")
 		submitFile := submitCmd.String("file", "", "要提交的 .go 文件路径")
-		submitLang := submitCmd.String("lang", "golang", "提交语言")
+		submitLang := submitCmd.String("lang", "", "提交语言（留空则根据文件扩展名自动推断）")
 		_ = submitCmd.Parse(os.Args[2:])
 		runSubmit(*submitConfig, *submitSlug, *submitFile, *submitLang)
 	case "mcp":
 		runMCP()
 	default:
-		fmt.Printf("未知命令 %q，可用命令: ping, sync, fix, fix-header, fetch-desc, submit, mcp\n", os.Args[1])
+		fmt.Printf("未知命令 %q，可用命令: list, pick, open, ping, sync, fix, fix-header, fetch-desc, submit, mcp\n", os.Args[1])
 		os.Exit(1)
 	}
 }
 
+func runList(problemsPath string) {
+	if problemsPath == "problems.json" {
+		problemsPath = findFileUpwards("problems.json")
+	}
+	problems, err := syncer.LoadProblems(problemsPath)
+	if err != nil {
+		log.Fatalf("加载题单失败: %v", err)
+	}
+	fmt.Printf("%-5s %-30s %-10s %s\n", "ID", "标题", "难度", "分类")
+	fmt.Println(strings.Repeat("-", 60))
+	for _, p := range problems {
+		// 截断标题，避免过长
+		title := p.Title
+		// 如果有中文字符，长度计算会比较复杂，这里简单处理
+		fmt.Printf("%-5s %-30s %-10s %s\n", p.ID, title, p.Difficulty, p.Category)
+	}
+}
+
+func runPick(configPath, problemsPath, target, lang string) {
+	if configPath == "config.json" {
+		configPath = findFileUpwards("config.json")
+	}
+	if problemsPath == "problems.json" {
+		problemsPath = findFileUpwards("problems.json")
+	}
+	cfg, err := loadConfig(configPath)
+	if err != nil {
+		log.Fatalf("加载配置失败: %v", err)
+	}
+	problems, err := syncer.LoadProblems(problemsPath)
+	if err != nil {
+		log.Fatalf("加载题单失败: %v", err)
+	}
+
+	var p *model.Problem
+	for _, prob := range problems {
+		if prob.ID == target || prob.Slug == target {
+			p = &prob
+			break
+		}
+	}
+	if p == nil {
+		log.Fatalf("找不到题目: %s", target)
+	}
+
+	if !filepath.IsAbs(cfg.OutputDir) {
+		wd, _ := os.Getwd()
+		cfg.OutputDir = filepath.Join(wd, cfg.OutputDir)
+	}
+
+	dir := filepath.Join(cfg.OutputDir, p.Category, syncer.DirName(*p))
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		log.Fatalf("创建目录失败: %v", err)
+	}
+
+	c := client.New(cfg)
+	s := syncer.New(cfg, problems)
+
+	fmt.Printf("初始化题目: %s (%s)\n", p.Title, p.Slug)
+	if err := s.WriteProblemMd(dir, *p); err != nil {
+		fmt.Printf("拉取题目描述失败: %v\n", err)
+	} else {
+		fmt.Println("已生成 problem.md")
+	}
+
+	detail, err := c.GetProblemDetail(p.Slug)
+	if err != nil {
+		log.Fatalf("获取题目详情失败: %v", err)
+	}
+
+	ext := syncer.LangToExt(lang)
+	solutionPath := filepath.Join(dir, fmt.Sprintf("solution.%s", ext))
+	if _, err := os.Stat(solutionPath); err == nil {
+		fmt.Printf("文件 %s 已存在，跳过生成\n", solutionPath)
+	} else {
+		var codeSnippet string
+		// langSlug matches
+		for _, snip := range detail.CodeSnippets {
+			if snip.LangSlug == lang {
+				codeSnippet = snip.Code
+				break
+			}
+		}
+		if codeSnippet == "" {
+			fmt.Printf("未找到语言 %s 的代码片段，生成空文件\n", lang)
+		}
+
+		if ext == "go" {
+			codeSnippet = "package main\n\n" + codeSnippet
+			codeSnippet = syncer.PostprocessCode(codeSnippet)
+		}
+
+		url := syncer.ProblemURL(cfg.Site, p.Slug)
+		header := fmt.Sprintf("// %s\n// %s\n\n", p.Title, url)
+		if err := os.WriteFile(solutionPath, []byte(header+codeSnippet), 0644); err != nil {
+			log.Fatalf("生成代码文件失败: %v", err)
+		}
+		fmt.Printf("已生成 %s\n", solutionPath)
+	}
+}
+
+func runOpen(configPath, problemsPath, target string) {
+	if configPath == "config.json" {
+		configPath = findFileUpwards("config.json")
+	}
+	if problemsPath == "problems.json" {
+		problemsPath = findFileUpwards("problems.json")
+	}
+	cfg, err := loadConfig(configPath)
+	if err != nil {
+		log.Fatalf("加载配置失败: %v", err)
+	}
+
+	var slug string
+	if target != "" {
+		problems, err := syncer.LoadProblems(problemsPath)
+		if err == nil {
+			for _, p := range problems {
+				if p.ID == target || p.Slug == target {
+					slug = p.Slug
+					break
+				}
+			}
+		}
+		if slug == "" {
+			slug = target // 假设 target 就是 slug
+		}
+	} else {
+		// 从当前目录推断
+		wd, _ := os.Getwd()
+		dirName := filepath.Base(wd)
+		// dirName 格式是 "1-两数之和"
+		parts := strings.SplitN(dirName, "-", 2)
+		if len(parts) > 0 {
+			id := parts[0]
+			problems, err := syncer.LoadProblems(problemsPath)
+			if err == nil {
+				for _, p := range problems {
+					if p.ID == id {
+						slug = p.Slug
+						break
+					}
+				}
+			}
+		}
+	}
+
+	if slug == "" {
+		log.Fatal("无法推断题目，请提供 ID 或 Slug，或在题目目录下运行")
+	}
+
+	url := syncer.ProblemURL(cfg.Site, slug)
+	fmt.Printf("在浏览器中打开: %s\n", url)
+
+	// 根据操作系统调用不同命令
+	var cmd string
+	var args []string
+	switch runtime.GOOS {
+	case "windows":
+		cmd = "cmd"
+		args = []string{"/c", "start", url}
+	case "darwin":
+		cmd = "open"
+		args = []string{url}
+	default:
+		cmd = "xdg-open"
+		args = []string{url}
+	}
+
+	if err := exec.Command(cmd, args...).Start(); err != nil {
+		log.Printf("打开浏览器失败: %v", err)
+	}
+}
+
 func runPing(configPath string) {
+	if configPath == "config.json" {
+		configPath = findFileUpwards("config.json")
+	}
 	cfg, err := loadConfig(configPath)
 	if err != nil {
 		log.Fatalf("加载配置失败: %v\n请复制 config.json.example 为 config.json 并填入 Cookie", err)
@@ -118,6 +325,12 @@ func runPing(configPath string) {
 }
 
 func runSync(configPath, problemsPath string, limit int, lang string) {
+	if configPath == "config.json" {
+		configPath = findFileUpwards("config.json")
+	}
+	if problemsPath == "problems.json" {
+		problemsPath = findFileUpwards("problems.json")
+	}
 	cfg, err := loadConfig(configPath)
 	if err != nil {
 		log.Fatalf("加载配置失败: %v\n请复制 config.json.example 为 config.json 并填入 Cookie", err)
@@ -155,6 +368,12 @@ func loadConfig(path string) (*model.Config, error) {
 }
 
 func runFetchDesc(configPath, problemsPath, outputDir string) {
+	if configPath == "config.json" {
+		configPath = findFileUpwards("config.json")
+	}
+	if problemsPath == "problems.json" {
+		problemsPath = findFileUpwards("problems.json")
+	}
 	cfg, err := loadConfig(configPath)
 	if err != nil {
 		log.Fatalf("加载配置失败: %v", err)
@@ -175,9 +394,97 @@ func runFetchDesc(configPath, problemsPath, outputDir string) {
 	fmt.Println("描述补全完成")
 }
 
+func findFileUpwards(name string) string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return name
+	}
+	for {
+		path := filepath.Join(dir, name)
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return name
+}
+
 func runSubmit(configPath, slug, filePath, lang string) {
+	if configPath == "config.json" {
+		configPath = findFileUpwards("config.json")
+	}
 	if slug == "" || filePath == "" {
-		log.Fatal("请提供 --slug 和 --file 参数\n示例: ./leetcode-sync submit --slug two-sum --file ./leetcode-practice/HashTable/1-两数之和/solution.go")
+		// 尝试从当前目录推断
+		wd, err := os.Getwd()
+		if err == nil {
+			if filePath == "" {
+				// 查找当前目录下的代码文件，优先找 solution.go 等
+				files, _ := os.ReadDir(wd)
+				for _, f := range files {
+					if !f.IsDir() && strings.HasPrefix(f.Name(), "solution.") {
+						filePath = filepath.Join(wd, f.Name())
+						break
+					}
+				}
+				if filePath == "" {
+					for _, f := range files {
+						if !f.IsDir() && (strings.HasSuffix(f.Name(), ".go") || strings.HasSuffix(f.Name(), ".py") || strings.HasSuffix(f.Name(), ".java") || strings.HasSuffix(f.Name(), ".cpp")) {
+							filePath = filepath.Join(wd, f.Name())
+							break
+						}
+					}
+				}
+			}
+			if slug == "" {
+				dirName := filepath.Base(wd)
+				parts := strings.SplitN(dirName, "-", 2)
+				if len(parts) > 0 {
+					id := parts[0]
+					problemsPath := findFileUpwards("problems.json")
+					problems, err := syncer.LoadProblems(problemsPath)
+					if err == nil {
+						for _, p := range problems {
+							if p.ID == id {
+								slug = p.Slug
+								break
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if slug == "" || filePath == "" {
+		log.Fatal("请提供 --slug 和 --file 参数，或在包含 solution.go 的题目目录下运行\n示例: ./leetcode-sync submit --slug two-sum --file ./leetcode-practice/HashTable/1-两数之和/solution.go")
+	}
+
+	if lang == "" {
+		ext := strings.TrimPrefix(filepath.Ext(filePath), ".")
+		switch ext {
+		case "go":
+			lang = "golang"
+		case "py":
+			lang = "python3"
+		case "java":
+			lang = "java"
+		case "cpp":
+			lang = "cpp"
+		case "c":
+			lang = "c"
+		case "js":
+			lang = "javascript"
+		case "ts":
+			lang = "typescript"
+		case "rs":
+			lang = "rust"
+		default:
+			lang = "golang"
+		}
 	}
 	code, err := os.ReadFile(filePath)
 	if err != nil {
