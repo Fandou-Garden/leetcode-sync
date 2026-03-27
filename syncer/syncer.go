@@ -214,6 +214,27 @@ func LangToExt(lang string) string {
 	return "txt"
 }
 
+// NormalizeLangSlug 将用户输入的简写转换为 LeetCode 的 langSlug
+func NormalizeLangSlug(lang string) string {
+	lang = strings.ToLower(lang)
+	switch lang {
+	case "py", "python":
+		return "python3"
+	case "go":
+		return "golang"
+	case "js":
+		return "javascript"
+	case "ts":
+		return "typescript"
+	case "rs":
+		return "rust"
+	case "c++":
+		return "cpp"
+	default:
+		return lang
+	}
+}
+
 func ProblemURL(site, slug string) string {
 	if site == "" {
 		site = "leetcode.cn"

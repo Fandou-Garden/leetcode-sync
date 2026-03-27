@@ -159,6 +159,7 @@ func runPick(configPath, problemsPath, target, lang string) {
 	if problemsPath == "problems.json" {
 		problemsPath = findFileUpwards("problems.json")
 	}
+	lang = syncer.NormalizeLangSlug(lang)
 	cfg, err := loadConfig(configPath)
 	if err != nil {
 		log.Fatalf("加载配置失败: %v", err)
@@ -227,7 +228,12 @@ func runPick(configPath, problemsPath, target, lang string) {
 		}
 
 		url := syncer.ProblemURL(cfg.Site, p.Slug)
-		header := fmt.Sprintf("// %s\n// %s\n\n", p.Title, url)
+		var header string
+		if ext == "py" {
+			header = fmt.Sprintf("# %s\n# %s\n\n", p.Title, url)
+		} else {
+			header = fmt.Sprintf("// %s\n// %s\n\n", p.Title, url)
+		}
 		if err := os.WriteFile(solutionPath, []byte(header+codeSnippet), 0644); err != nil {
 			log.Fatalf("生成代码文件失败: %v", err)
 		}
@@ -486,6 +492,7 @@ func runSubmit(configPath, slug, filePath, lang string) {
 			lang = "golang"
 		}
 	}
+	lang = syncer.NormalizeLangSlug(lang)
 	code, err := os.ReadFile(filePath)
 	if err != nil {
 		log.Fatalf("读取文件失败: %v", err)

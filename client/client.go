@@ -40,7 +40,7 @@ func New(cfg *model.Config) *Client {
 	}
 }
 
-func (c *Client) graphql(query string, variables map[string]any, result any) error {
+func (c *Client) GraphqlExport(query string, variables map[string]any, result any) error {
 	reqBody := map[string]any{
 		"query":     query,
 		"variables": variables,
@@ -171,7 +171,7 @@ query questionData($titleSlug: String!) {
 			} `json:"codeSnippets"`
 		} `json:"question"`
 	}
-	if err := c.graphql(query, map[string]any{"titleSlug": titleSlug}, &resp); err != nil {
+	if err := c.GraphqlExport(query, map[string]any{"titleSlug": titleSlug}, &resp); err != nil {
 		return nil, err
 	}
 	if resp.Question == nil {
@@ -235,7 +235,7 @@ query globalData {
 			Username   string `json:"username"`
 		} `json:"userStatus"`
 	}
-	if err := c.graphql(query, nil, &resp); err != nil {
+	if err := c.GraphqlExport(query, nil, &resp); err != nil {
 		return "", err
 	}
 	if !resp.UserStatus.IsSignedIn {
@@ -264,7 +264,7 @@ query submissionList($offset: Int!, $limit: Int!, $questionSlug: String!) {
 		limit = 20
 	}
 	var resp SubmissionListResponse
-	err := c.graphql(query, map[string]any{
+	err := c.GraphqlExport(query, map[string]any{
 		"offset":       0,
 		"limit":        limit,
 		"questionSlug": questionSlug,
@@ -329,7 +329,7 @@ func (c *Client) GetSubmissionDetail(submissionID string) (code string, langVerb
 
 	for _, v := range variants {
 		var raw map[string]json.RawMessage
-		if e := c.graphql(v.query, v.vars, &raw); e != nil {
+		if e := c.GraphqlExport(v.query, v.vars, &raw); e != nil {
 			continue
 		}
 		data, ok := raw[v.key]
@@ -379,86 +379,149 @@ type SubmitResult struct {
 
 // Submit 提交代码，返回 submissionId
 func (c *Client) Submit(questionSlug string, lang string, code string) (string, error) {
-	query := `
-mutation questionSubmit($input: SubmitInput!) {
-  questionSubmit(input: $input) {
-    submissionId
-  }
-}`
-	var resp struct {
-		QuestionSubmit struct {
-			SubmissionId string `json:"submissionId"`
-		} `json:"questionSubmit"`
+	// 1. 获取题目的 QuestionID
+	detail, err := c.GetProblemDetail(questionSlug)
+	if err != nil {
+		return "", fmt.Errorf("获取题目信息失败: %v", err)
 	}
-	err := c.graphql(query, map[string]any{
-		"input": map[string]any{
-			"questionSlug": questionSlug,
-			"lang":         lang,
-			"typedCode":    code,
-		},
-	}, &resp)
+
+	// 2. 构造 REST 请求
+	url := fmt.Sprintf("%s/problems/%s/submit/", c.baseURL, questionSlug)
+	body := map[string]any{
+		"question_id": detail.QuestionID,
+		"lang":        lang,
+		"typed_code":  code,
+	}
+	b, err := json.Marshal(body)
 	if err != nil {
 		return "", err
 	}
-	return resp.QuestionSubmit.SubmissionId, nil
+
+	req, err := http.NewRequest("POST", url, bytes.NewReader(b))
+	if err != nil {
+		return "", err
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Referer", fmt.Sprintf("%s/problems/%s/", c.baseURL, questionSlug))
+	req.Header.Set("Origin", c.baseURL)
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36")
+
+	if c.cookies.CsrfToken != "" {
+		req.Header.Set("x-csrftoken", c.cookies.CsrfToken)
+	}
+	cookieVal := ""
+	if c.cookies.LeetcodeSession != "" {
+		cookieVal += "LEETCODE_SESSION=" + c.cookies.LeetcodeSession
+	}
+	if c.cookies.CsrfToken != "" {
+		if cookieVal != "" {
+			cookieVal += "; "
+		}
+		cookieVal += "csrftoken=" + c.cookies.CsrfToken
+	}
+	if cookieVal != "" {
+		req.Header.Set("Cookie", cookieVal)
+	}
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
+
+	var result struct {
+		SubmissionID int    `json:"submission_id"`
+		Error        string `json:"error"`
+	}
+	if err := json.Unmarshal(respBody, &result); err != nil {
+		return "", fmt.Errorf("解析提交结果失败: %v (body: %s)", err, string(respBody))
+	}
+
+	if result.Error != "" {
+		return "", fmt.Errorf("提交失败: %s", result.Error)
+	}
+
+	if result.SubmissionID == 0 {
+		return "", fmt.Errorf("提交失败，未返回 submission_id: %s", string(respBody))
+	}
+
+	return fmt.Sprintf("%d", result.SubmissionID), nil
 }
 
 // CheckSubmission 轮询提交结果（最多 30 秒）
 func (c *Client) CheckSubmission(submissionID string) (*SubmitResult, error) {
-	query := `
-query submissionChecks($submissionIds: [Int]) {
-  submissionChecks(submissionIds: $submissionIds) {
-    id
-    state
-    statusDisplay
-    runtime
-    memory
-    totalCorrect
-    totalTestcases
-    runtimeError
-    compileError
-  }
-}`
-	idInt, err := strconv.Atoi(submissionID)
-	if err != nil {
-		return nil, fmt.Errorf("invalid submissionID: %s", submissionID)
-	}
+	url := fmt.Sprintf("%s/submissions/detail/%s/check/", c.baseURL, submissionID)
 
 	for i := 0; i < 20; i++ {
 		time.Sleep(1500 * time.Millisecond)
 
-		var resp struct {
-			SubmissionChecks []struct {
-				ID             string `json:"id"`
-				State          string `json:"state"`
-				StatusDisplay  string `json:"statusDisplay"`
-				Runtime        string `json:"runtime"`
-				Memory         string `json:"memory"`
-				TotalCorrect   int    `json:"totalCorrect"`
-				TotalTestcases int    `json:"totalTestcases"`
-				RuntimeError   string `json:"runtimeError"`
-				CompileError   string `json:"compileError"`
-			} `json:"submissionChecks"`
-		}
-		err := c.graphql(query, map[string]any{
-			"submissionIds": []int{idInt},
-		}, &resp)
+		req, err := http.NewRequest("GET", url, nil)
 		if err != nil {
 			return nil, err
 		}
-		if len(resp.SubmissionChecks) == 0 {
+
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36")
+		req.Header.Set("Referer", fmt.Sprintf("%s/submissions/detail/%s/", c.baseURL, submissionID))
+		req.Header.Set("Origin", c.baseURL)
+
+		if c.cookies.CsrfToken != "" {
+			req.Header.Set("x-csrftoken", c.cookies.CsrfToken)
+		}
+		cookieVal := ""
+		if c.cookies.LeetcodeSession != "" {
+			cookieVal += "LEETCODE_SESSION=" + c.cookies.LeetcodeSession
+		}
+		if c.cookies.CsrfToken != "" {
+			if cookieVal != "" {
+				cookieVal += "; "
+			}
+			cookieVal += "csrftoken=" + c.cookies.CsrfToken
+		}
+		if cookieVal != "" {
+			req.Header.Set("Cookie", cookieVal)
+		}
+
+		resp, err := c.client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+
+		respBody, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+
+		var r struct {
+			State          string `json:"state"`
+			StatusMsg      string `json:"status_msg"`
+			StatusRuntime  string `json:"status_runtime"`
+			StatusMemory   string `json:"status_memory"`
+			TotalCorrect   int    `json:"total_correct"`
+			TotalTestcases int    `json:"total_testcases"`
+			CompileError   string `json:"compile_error"`
+			RuntimeError   string `json:"runtime_error"`
+		}
+		if err := json.Unmarshal(respBody, &r); err != nil {
 			continue
 		}
-		r := resp.SubmissionChecks[0]
-		if r.State == "PENDING" || r.State == "" {
+
+		if r.State == "PENDING" || r.State == "STARTED" || r.State == "" {
 			continue
 		}
+
 		return &SubmitResult{
-			SubmissionID:   r.ID,
+			SubmissionID:   submissionID,
 			State:          r.State,
-			StatusDisplay:  r.StatusDisplay,
-			Runtime:        r.Runtime,
-			Memory:         r.Memory,
+			StatusDisplay:  r.StatusMsg,
+			Runtime:        r.StatusRuntime,
+			Memory:         r.StatusMemory,
 			TotalCorrect:   r.TotalCorrect,
 			TotalTestcases: r.TotalTestcases,
 			RuntimeError:   r.RuntimeError,
