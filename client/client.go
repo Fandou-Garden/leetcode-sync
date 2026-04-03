@@ -56,32 +56,7 @@ func (c *Client) GraphqlExport(query string, variables map[string]any, result an
 	}
 
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Referer", c.baseURL+"/")
-	req.Header.Set("Origin", c.baseURL)
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36")
-	if c.cookies.CsrfToken != "" {
-		req.Header.Set("x-csrftoken", c.cookies.CsrfToken)
-	}
-	// 拼装所有必要的 Cookie（包括 cf_clearance 用于绕过 Cloudflare 验证）
-	cookieVal := ""
-	if c.cookies.LeetcodeSession != "" {
-		cookieVal += "LEETCODE_SESSION=" + c.cookies.LeetcodeSession
-	}
-	if c.cookies.CsrfToken != "" {
-		if cookieVal != "" {
-			cookieVal += "; "
-		}
-		cookieVal += "csrftoken=" + c.cookies.CsrfToken
-	}
-	if c.cookies.CfClearance != "" {
-		if cookieVal != "" {
-			cookieVal += "; "
-		}
-		cookieVal += "cf_clearance=" + c.cookies.CfClearance
-	}
-	if cookieVal != "" {
-		req.Header.Set("Cookie", cookieVal)
-	}
+	c.setCommonHeaders(req, c.baseURL+"/")
 
 	resp, err := c.client.Do(req)
 	if err != nil {
@@ -111,6 +86,38 @@ func (c *Client) GraphqlExport(query string, variables map[string]any, result an
 		return json.Unmarshal(wrap.Data, result)
 	}
 	return nil
+}
+
+func (c *Client) setCommonHeaders(req *http.Request, referer string) {
+	if referer != "" {
+		req.Header.Set("Referer", referer)
+	}
+	req.Header.Set("Origin", c.baseURL)
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36")
+
+	if c.cookies.CsrfToken != "" {
+		req.Header.Set("x-csrftoken", c.cookies.CsrfToken)
+	}
+
+	cookieVal := ""
+	if c.cookies.LeetcodeSession != "" {
+		cookieVal += "LEETCODE_SESSION=" + c.cookies.LeetcodeSession
+	}
+	if c.cookies.CsrfToken != "" {
+		if cookieVal != "" {
+			cookieVal += "; "
+		}
+		cookieVal += "csrftoken=" + c.cookies.CsrfToken
+	}
+	if c.cookies.CfClearance != "" {
+		if cookieVal != "" {
+			cookieVal += "; "
+		}
+		cookieVal += "cf_clearance=" + c.cookies.CfClearance
+	}
+	if cookieVal != "" {
+		req.Header.Set("Cookie", cookieVal)
+	}
 }
 
 func (c *Client) Sleep() {
@@ -403,26 +410,7 @@ func (c *Client) Submit(questionSlug string, lang string, code string) (string, 
 	}
 
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Referer", fmt.Sprintf("%s/problems/%s/", c.baseURL, questionSlug))
-	req.Header.Set("Origin", c.baseURL)
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36")
-
-	if c.cookies.CsrfToken != "" {
-		req.Header.Set("x-csrftoken", c.cookies.CsrfToken)
-	}
-	cookieVal := ""
-	if c.cookies.LeetcodeSession != "" {
-		cookieVal += "LEETCODE_SESSION=" + c.cookies.LeetcodeSession
-	}
-	if c.cookies.CsrfToken != "" {
-		if cookieVal != "" {
-			cookieVal += "; "
-		}
-		cookieVal += "csrftoken=" + c.cookies.CsrfToken
-	}
-	if cookieVal != "" {
-		req.Header.Set("Cookie", cookieVal)
-	}
+	c.setCommonHeaders(req, fmt.Sprintf("%s/problems/%s/", c.baseURL, questionSlug))
 
 	resp, err := c.client.Do(req)
 	if err != nil {
@@ -466,26 +454,7 @@ func (c *Client) CheckSubmission(submissionID string) (*SubmitResult, error) {
 			return nil, err
 		}
 
-		req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36")
-		req.Header.Set("Referer", fmt.Sprintf("%s/submissions/detail/%s/", c.baseURL, submissionID))
-		req.Header.Set("Origin", c.baseURL)
-
-		if c.cookies.CsrfToken != "" {
-			req.Header.Set("x-csrftoken", c.cookies.CsrfToken)
-		}
-		cookieVal := ""
-		if c.cookies.LeetcodeSession != "" {
-			cookieVal += "LEETCODE_SESSION=" + c.cookies.LeetcodeSession
-		}
-		if c.cookies.CsrfToken != "" {
-			if cookieVal != "" {
-				cookieVal += "; "
-			}
-			cookieVal += "csrftoken=" + c.cookies.CsrfToken
-		}
-		if cookieVal != "" {
-			req.Header.Set("Cookie", cookieVal)
-		}
+		c.setCommonHeaders(req, fmt.Sprintf("%s/submissions/detail/%s/", c.baseURL, submissionID))
 
 		resp, err := c.client.Do(req)
 		if err != nil {
