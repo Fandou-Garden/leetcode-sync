@@ -20,6 +20,12 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 )
 
+var (
+	version   = "dev"
+	commit    = "unknown"
+	buildDate = "unknown"
+)
+
 func main() {
 	syncCmd := flag.NewFlagSet("sync", flag.ExitOnError)
 	limit := syncCmd.Int("limit", 5, "每题最多拉取几份提交")
@@ -28,23 +34,13 @@ func main() {
 	problemsPath := syncCmd.String("problems", "problems.json", "题单文件路径")
 
 	if len(os.Args) < 2 {
-		fmt.Println("用法: leetcode-sync <命令> [选项]")
-		fmt.Println("  list       列出题单中的所有题目")
-		fmt.Println("  pick       在本地初始化某道题（按 ID 或 Slug）")
-		fmt.Println("  open       在浏览器中打开某道题（或当前目录的题）")
-		fmt.Println("  ping       验证 Cookie 是否有效")
-		fmt.Println("  sync       执行题单同步")
-		fmt.Println("  fix        修复已拉取文件的编译问题（注入类型定义）")
-		fmt.Println("  fix-header 为已拉取的 solution.go 补充题目链接")
-		fmt.Println("  fetch-desc 为已拉取的题目补全题目描述 problem.md")
-		fmt.Println("  submit     提交指定题目的解法（在题目目录下可免参）")
-		fmt.Println("  mcp        以 MCP Server 模式运行（供 Cursor 调用）")
-		fmt.Println("\n选项 (sync):")
-		syncCmd.PrintDefaults()
+		printUsage(syncCmd)
 		os.Exit(0)
 	}
 
 	switch os.Args[1] {
+	case "version", "-version", "--version", "-v":
+		printVersion()
 	case "list":
 		listCmd := flag.NewFlagSet("list", flag.ExitOnError)
 		listProblems := listCmd.String("problems", "problems.json", "题单文件路径")
@@ -129,9 +125,35 @@ func main() {
 	case "mcp":
 		runMCP()
 	default:
-		fmt.Printf("未知命令 %q，可用命令: list, pick, open, ping, sync, fix, fix-header, fetch-desc, submit, mcp\n", os.Args[1])
+		fmt.Printf("未知命令 %q，可用命令: version, list, pick, open, ping, sync, fix, fix-header, fetch-desc, submit, mcp\n", os.Args[1])
 		os.Exit(1)
 	}
+}
+
+func printUsage(syncCmd *flag.FlagSet) {
+	fmt.Println("用法: leetcode-sync <命令> [选项]")
+	fmt.Println("  version    查看当前安装版本")
+	fmt.Println("  list       列出题单中的所有题目")
+	fmt.Println("  pick       在本地初始化某道题（按 ID 或 Slug）")
+	fmt.Println("  open       在浏览器中打开某道题（或当前目录的题）")
+	fmt.Println("  ping       验证 Cookie 是否有效")
+	fmt.Println("  sync       执行题单同步")
+	fmt.Println("  fix        修复已拉取文件的编译问题（注入类型定义）")
+	fmt.Println("  fix-header 为已拉取的 solution.go 补充题目链接")
+	fmt.Println("  fetch-desc 为已拉取的题目补全题目描述 problem.md")
+	fmt.Println("  submit     提交指定题目的解法（在题目目录下可免参）")
+	fmt.Println("  mcp        以 MCP Server 模式运行（供 Cursor 调用）")
+	fmt.Println("\n快捷方式:")
+	fmt.Println("  leetcode-sync --version")
+	fmt.Println("  leetcode-sync -v")
+	fmt.Println("\n选项 (sync):")
+	syncCmd.PrintDefaults()
+}
+
+func printVersion() {
+	fmt.Printf("leetcode-sync %s\n", version)
+	fmt.Printf("commit: %s\n", commit)
+	fmt.Printf("built:  %s\n", buildDate)
 }
 
 func runList(problemsPath string) {
@@ -581,7 +603,7 @@ func runMCP() {
 
 	s := server.NewMCPServer(
 		"LeetCode Sync",
-		"1.0.0",
+		mcpServerVersion(),
 		server.WithLogging(),
 	)
 
@@ -616,4 +638,12 @@ func runMCP() {
 	if err := server.ServeStdio(s); err != nil {
 		log.Fatalf("Server error: %v", err)
 	}
+}
+
+func mcpServerVersion() string {
+	v := strings.TrimPrefix(version, "v")
+	if v == "" || v == "dev" {
+		return "0.0.0-dev"
+	}
+	return v
 }

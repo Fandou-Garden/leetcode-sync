@@ -4,29 +4,50 @@
 
 ## 核心特性
 
-- **多平台无需 Go 环境**：提供预编译好的二进制文件（Windows, Linux, macOS），即下即用。
+- **多平台无需 Go 环境**：通过 GitHub Releases 提供预编译好的二进制文件（Windows, Linux, macOS），即下即用。
 - **完全终端化**：
   - `list` 浏览题单。
   - `pick` 本地初始化题目（自动生成 `problem.md` 和带有预设函数签名的 `solution.*`）。
   - `open` 一键用浏览器打开题目网址。
   - `submit` 一键在本地终端提交代码，并打印评测结果。
+- **版本可见**：
+  - `version` / `--version` 查看当前安装版本、提交哈希和构建时间。
 - **智能上下文感知**：在具体的题目目录中执行 `submit` 命令，会自动向上推断配置，向下推断代码语言，无需手动指定任何参数。
 
 ## 安装方式
 
-### 方式 1：使用预编译的二进制文件（推荐，无需 Go 环境）
-你可以在项目的 `release/` 目录中找到已经编译好的二进制文件，选择你对应的系统版本。
+### 方式 1：一键安装（推荐，无需 Go 环境）
+macOS / Linux 可以直接执行：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Fandou-Garden/leetcode-sync/main/install.sh | bash
+```
+
+默认安装到 `/usr/local/bin/leetcode-sync`，脚本会自动识别系统和架构，并从 GitHub Releases 下载对应二进制。
+
+如果需要安装指定版本：
+```bash
+curl -fsSL https://raw.githubusercontent.com/Fandou-Garden/leetcode-sync/main/install.sh | VERSION=v1.0.0 bash
+```
+
+如果需要安装到自定义目录：
+```bash
+curl -fsSL https://raw.githubusercontent.com/Fandou-Garden/leetcode-sync/main/install.sh | INSTALL_DIR="$HOME/.local/bin" bash
+```
+
+一键卸载：
+```bash
+curl -fsSL https://raw.githubusercontent.com/Fandou-Garden/leetcode-sync/main/uninstall.sh | bash
+```
+
+### 方式 2：从 GitHub Releases 手动下载
+发布产物由 GitHub Actions 在推送 tag 后自动构建并上传到 Releases。
 
 - **macOS (Intel/M1)**：`leetcode-sync-darwin-amd64` / `leetcode-sync-darwin-arm64`
 - **Linux**：`leetcode-sync-linux-amd64`
 - **Windows**：`leetcode-sync-windows-amd64.exe`
 
-将下载的二进制文件重命名为 `leetcode-sync` 并将其放入系统的 `PATH` 路径中（例如 `/usr/local/bin`）。如果你在 macOS/Linux 上，可以直接运行安装脚本：
-```bash
-./install.sh
-```
-
-### 方式 2：自行编译（需要 Go 1.20+ 环境）
+### 方式 3：自行编译（需要 Go 1.23+ 环境）
 如果你有 Go 环境，可以直接使用 `Makefile`：
 ```bash
 make
@@ -36,7 +57,25 @@ make
 如果你想交叉编译全平台版本：
 ```bash
 make release
+# 产物会输出到 dist/
 ```
+
+## 发布流程
+
+推送 `v*` tag 即可自动构建 GitHub Release，例如：
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+工作流会自动构建以下平台产物并上传到 Release：
+
+- `leetcode-sync-darwin-amd64`
+- `leetcode-sync-darwin-arm64`
+- `leetcode-sync-linux-amd64`
+- `leetcode-sync-windows-amd64.exe`
+- `checksums.txt`
 
 ## 快速开始
 
@@ -51,6 +90,12 @@ leetcode-sync ping
 ### 3. 查看题单
 ```bash
 leetcode-sync list
+```
+
+### 3.1 查看当前版本
+```bash
+leetcode-sync version
+# 或 leetcode-sync --version
 ```
 
 ### 4. 挑选题目并初始化
